@@ -3,10 +3,12 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { randomUUID } = require('node:crypto');
+const http = require('node:http');
 const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
-const { createReportServer, loadConfig } = require('./server');
+const vercelHandler = require('./server');
+const { createReportServer, loadConfig } = vercelHandler;
 
 const env = {
   M365_TENANT_ID: '00000000-0000-4000-8000-000000000001',
@@ -232,10 +234,35 @@ test('only explicit public assets are served and frontend has no credential or l
   const html = await page.text();
   assert.match(html, /SafetyCompliance@tif\.ac\.th/);
   assert.match(html, /src="report-form\.js"/);
+  assert.doesNotMatch(html, /id="btnSubmit" disabled|หน้านี้ใช้ดูตัวอย่างแบบฟอร์มเท่านั้น/);
   const script = await (await fetch(`${app.url}/report-form.js`)).text();
   assert.doesNotMatch(html + script, /fake-secret|fake-token|M365_CLIENT_SECRET|safety\.report@tif\.ac\.th|formsubmit|mailto:|GOOGLE_SCRIPT_URL|onclick=/i);
   assert.match(script, /fetch\('\/api\/reports'/);
   for (const asset of ['styles.css', 'img/LOGO_TIF.png']) assert.equal((await fetch(`${app.url}/${asset}`)).status, 200);
+});
+
+test('Vercel entry is a request handler that serves a preview without enabling email', async t => {
+  assert.equal(typeof vercelHandler, 'function');
+  const server = http.createServer(vercelHandler);
+  await new Promise((resolve, reject) => { server.once('error', reject); server.listen(0, '127.0.0.1', resolve); });
+  t.after(() => new Promise((resolve, reject) => server.close(error => error ? reject(error) : resolve())));
+  const url = `http://127.0.0.1:${server.address().port}`;
+  const page = await fetch(url);
+  assert.equal(page.status, 200);
+  const html = await page.text();
+  assert.match(html, /หน้านี้ใช้ดูตัวอย่างแบบฟอร์มเท่านั้น/);
+  assert.match(html, /id="btnSubmit" disabled/);
+  for (const asset of ['index.html', 'styles.css', 'report-form.js', 'img/LOGO_TIF.png']) {
+    const response = await fetch(`${url}/${asset}`);
+    assert.equal(response.status, 200, asset);
+    await response.arrayBuffer();
+  }
+  for (const route of ['.env', 'server.js', 'favicon.ico']) {
+    const response = await fetch(`${url}/${route}`);
+    assert.equal(response.status, 404, route);
+    await response.text();
+  }
+  await expectError(await fetch(`${url}/api/reports`, { method: 'POST' }), 503, 'PREVIEW_ONLY');
 });
 
 test('missing config, untrusted origins, and unauthorized production requests fail closed', async t => {

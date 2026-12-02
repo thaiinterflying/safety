@@ -5,16 +5,18 @@ const fs = require('node:fs');
 const { readFile } = require('node:fs/promises');
 const path = require('node:path');
 const { createHash, timingSafeEqual } = require('node:crypto');
-const { DatabaseSync } = require('node:sqlite');
 const { ReportError, createGraphMailer, escapeHtml, uncertainSubmission, validateReport } = require('./reports');
 
+const page = () => readFile(path.join(__dirname, 'index.html'), 'utf8');
 const publicFiles = new Map([
-  ['/', ['index.html', 'text/html; charset=utf-8']],
-  ['/index.html', ['index.html', 'text/html; charset=utf-8']],
-  ['/styles.css', ['styles.css', 'text/css; charset=utf-8']],
-  ['/report-form.js', ['report-form.js', 'text/javascript; charset=utf-8']],
-  ['/img/LOGO_TIF.png', ['img/LOGO_TIF.png', 'image/png']],
+  ['/', ['text/html; charset=utf-8', page]],
+  ['/index.html', ['text/html; charset=utf-8', page]],
+  ['/styles.css', ['text/css; charset=utf-8', () => readFile(path.join(__dirname, 'styles.css'))]],
+  ['/report-form.js', ['text/javascript; charset=utf-8', () => readFile(path.join(__dirname, 'report-form.js'))]],
+  ['/img/LOGO_TIF.png', ['image/png', () => readFile(path.join(__dirname, 'img', 'LOGO_TIF.png'))]],
 ]);
+const defaultRecipient = 'SafetyCompliance@tif.ac.th';
+const previewMessage = 'หน้านี้ใช้ดูตัวอย่างแบบฟอร์มเท่านั้น ยังไม่รองรับการส่งรายงาน กรุณาใช้ระบบขององค์กรหากต้องการส่งรายงานจริง';
 const maxBodyBytes = 128 * 1024;
 const rateWindowMs = 15 * 60 * 1000;
 const dedupWindowMs = 24 * 60 * 60 * 1000;
@@ -34,7 +36,7 @@ function loadConfig(env = process.env) {
     clientId: env.M365_CLIENT_ID?.trim(),
     clientSecret: env.M365_CLIENT_SECRET,
     sender: (env.M365_SENDER || 'safety.report@tif.ac.th').trim(),
-    recipient: (env.M365_RECIPIENT || 'SafetyCompliance@tif.ac.th').trim(),
+    recipient: (env.M365_RECIPIENT || defaultRecipient).trim(),
     origin: env.REPORTS_ORIGIN,
     proxySecret: env.REPORTS_PROXY_SECRET,
     dataDir: env.REPORTS_DATA_DIR || path.join(__dirname, '.data'),
@@ -123,6 +125,7 @@ function readJson(req) {
 }
 
 function createReportServer({ config = loadConfig(), fetchImpl, now = Date.now, dbPath, logger = console } = {}) {
+  const { DatabaseSync } = require('node:sqlite');
   if (!dbPath) {
     fs.mkdirSync(config.dataDir, { recursive: true, mode: 0o700 });
     dbPath = path.join(config.dataDir, 'submissions.sqlite');
@@ -145,15 +148,7 @@ function createReportServer({ config = loadConfig(), fetchImpl, now = Date.now, 
   const limit = createRateLimiter(now);
   const sendReport = createGraphMailer(config, fetchImpl, now);
 
-  function json(res, status, data, headers) {
-    res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', ...headers });
-    res.end(JSON.stringify(data));
-  }
-
   async function receiveReport(req, res) {
-    if (req.method !== 'POST') {
-      return json(res, 405, { code: 'METHOD_NOT_ALLOWED', message: 'ใช้ POST สำหรับส่งรายงาน' }, { Allow: 'POST' });
-    }
     const reporterId = authorize(req, config);
     limit(reporterId);
     if (!config.mailConfigured) throw new ReportError(503, 'M365_NOT_CONFIGURED', 'ระบบส่งอีเมลยังไม่ได้ตั้งค่า กรุณาติดต่อ IT');
@@ -188,22 +183,47 @@ function createReportServer({ config = loadConfig(), fetchImpl, now = Date.now, 
     return json(res, 202, { status: 'accepted', ref: report.ref });
   }
 
-  const server = http.createServer({ headersTimeout: 10_000, requestTimeout: 20_000 }, async (req, res) => {
+  const handle = createRequestHandler({ recipient: config.recipient, receiveReport, logger });
+  const server = http.createServer({ headersTimeout: 10_000, requestTimeout: 20_000 }, handle);
+  server.on('close', () => db.close());
+  return server;
+}
+
+function json(res, status, data, headers) {
+  res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', ...headers });
+  res.end(JSON.stringify(data));
+}
+
+function createRequestHandler({ recipient, receiveReport, logger = console }) {
+  return async function handleRequest(req, res) {
     res.setHeader('Cache-Control', 'no-store');
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'no-referrer');
     res.setHeader('Content-Security-Policy', "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'");
     const route = req.url.split('?')[0];
     try {
-      if (route === '/api/reports') return await receiveReport(req, res);
+      if (route === '/api/reports') {
+        if (req.method !== 'POST') {
+          return json(res, 405, { code: 'METHOD_NOT_ALLOWED', message: 'ใช้ POST สำหรับส่งรายงาน' }, { Allow: 'POST' });
+        }
+        if (!receiveReport) return json(res, 503, { code: 'PREVIEW_ONLY', message: previewMessage });
+        return await receiveReport(req, res);
+      }
       const asset = publicFiles.get(route);
       if (!asset || (req.method !== 'GET' && req.method !== 'HEAD')) {
         res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
         return res.end('404 Not Found');
       }
-      const [name, type] = asset;
-      let content = await readFile(path.join(__dirname, name));
-      if (name === 'index.html') content = content.toString('utf8').replace('<!--REPORT_RECIPIENT-->', escapeHtml(config.recipient));
+      const [type, readAsset] = asset;
+      let content = await readAsset();
+      if (readAsset === page) {
+        content = content.replace('<!--REPORT_RECIPIENT-->', escapeHtml(recipient));
+        if (!receiveReport) {
+          content = content
+            .replace('<!--DEPLOYMENT_NOTICE-->', `<p class="note" role="status">${previewMessage}</p>`)
+            .replace('id="btnSubmit"', 'id="btnSubmit" disabled');
+        }
+      }
       res.writeHead(200, { 'Content-Type': type, 'Content-Length': Buffer.byteLength(content) });
       res.end(req.method === 'HEAD' ? undefined : content);
     } catch (error) {
@@ -215,9 +235,7 @@ function createReportServer({ config = loadConfig(), fetchImpl, now = Date.now, 
       if (res.headersSent) return res.end();
       json(res, safe.status, { code: safe.code, message: safe.message }, headers);
     }
-  });
-  server.on('close', () => db.close());
-  return server;
+  };
 }
 
 if (require.main === module) {
@@ -240,4 +258,7 @@ if (require.main === module) {
   }
 }
 
-module.exports = { createReportServer, loadConfig };
+// Vercel invokes the exported handler directly; it has no persistent SQLite file.
+module.exports = createRequestHandler({ recipient: defaultRecipient });
+module.exports.createReportServer = createReportServer;
+module.exports.loadConfig = loadConfig;
