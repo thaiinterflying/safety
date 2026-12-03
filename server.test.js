@@ -234,7 +234,7 @@ test('only explicit public assets are served and frontend has no credential or l
   const html = await page.text();
   assert.match(html, /SafetyCompliance@tif\.ac\.th/);
   assert.match(html, /src="report-form\.js"/);
-  assert.doesNotMatch(html, /id="btnSubmit" disabled|หน้านี้ใช้ดูตัวอย่างแบบฟอร์มเท่านั้น/);
+  assert.doesNotMatch(html, /id="btnSubmit" disabled/);
   const script = await (await fetch(`${app.url}/report-form.js`)).text();
   assert.doesNotMatch(html + script, /fake-secret|fake-token|M365_CLIENT_SECRET|safety\.report@tif\.ac\.th|formsubmit|mailto:|GOOGLE_SCRIPT_URL|onclick=/i);
   assert.match(script, /fetch\('\/api\/reports'/);
@@ -250,7 +250,7 @@ test('Vercel entry is a request handler that serves a preview without enabling e
   const page = await fetch(url);
   assert.equal(page.status, 200);
   const html = await page.text();
-  assert.match(html, /หน้านี้ใช้ดูตัวอย่างแบบฟอร์มเท่านั้น/);
+  assert.doesNotMatch(html, /หน้านี้ใช้ดูตัวอย่างแบบฟอร์มเท่านั้น/);
   assert.match(html, /id="btnSubmit" disabled/);
   for (const asset of ['index.html', 'styles.css', 'report-form.js', 'img/LOGO_TIF.png']) {
     const response = await fetch(`${url}/${asset}`);

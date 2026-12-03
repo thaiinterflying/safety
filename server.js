@@ -16,7 +16,7 @@ const publicFiles = new Map([
   ['/img/LOGO_TIF.png', ['image/png', () => readFile(path.join(__dirname, 'img', 'LOGO_TIF.png'))]],
 ]);
 const defaultRecipient = 'SafetyCompliance@tif.ac.th';
-const previewMessage = 'หน้านี้ใช้ดูตัวอย่างแบบฟอร์มเท่านั้น ยังไม่รองรับการส่งรายงาน กรุณาใช้ระบบขององค์กรหากต้องการส่งรายงานจริง';
+
 const maxBodyBytes = 128 * 1024;
 const rateWindowMs = 15 * 60 * 1000;
 const dedupWindowMs = 24 * 60 * 60 * 1000;
@@ -206,7 +206,7 @@ function createRequestHandler({ recipient, receiveReport, logger = console }) {
         if (req.method !== 'POST') {
           return json(res, 405, { code: 'METHOD_NOT_ALLOWED', message: 'ใช้ POST สำหรับส่งรายงาน' }, { Allow: 'POST' });
         }
-        if (!receiveReport) return json(res, 503, { code: 'PREVIEW_ONLY', message: previewMessage });
+        if (!receiveReport) return json(res, 503, { code: 'PREVIEW_ONLY', message: 'ระบบส่งรายงานไม่พร้อมใช้งาน' });
         return await receiveReport(req, res);
       }
       const asset = publicFiles.get(route);
@@ -219,9 +219,7 @@ function createRequestHandler({ recipient, receiveReport, logger = console }) {
       if (readAsset === page) {
         content = content.replace('<!--REPORT_RECIPIENT-->', escapeHtml(recipient));
         if (!receiveReport) {
-          content = content
-            .replace('<!--DEPLOYMENT_NOTICE-->', `<p class="note" role="status">${previewMessage}</p>`)
-            .replace('id="btnSubmit"', 'id="btnSubmit" disabled');
+          content = content.replace('id="btnSubmit"', 'id="btnSubmit" disabled');
         }
       }
       res.writeHead(200, { 'Content-Type': type, 'Content-Length': Buffer.byteLength(content) });
