@@ -19,7 +19,7 @@
  * ==============================================================================
  */
 
-const TARGET_EMAIL = "SafetyCompliance@tif.ac.th";  // อีเมลปลายทางหลัก (ส่งเฉพาะอีเมลนี้)
+const TARGET_EMAIL = "aaksarapak.han@tif.ac.th,suvicha.boo@tif.ac.th";  // ผู้รับรายงานทั้งสองคน
 const CC_EMAIL = "";                                // ไม่มี CC (ส่งเฉพาะอีเมลหลักเท่านั้น)
 
 function doPost(e) {

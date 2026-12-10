@@ -2,9 +2,19 @@
   "name": "tif-safety-reporting",
   "version": "1.0.0",
   "private": true,
-  "engines": { "node": ">=24" },
+  "engines": {
+    "node": ">=24"
+  },
   "scripts": {
     "start": "node server.js",
+    "build:pages": "node pages/build.cjs",
     "test": "node --test"
+  },
+  "dependencies": {
+    "jose": "6.3.1"
+  },
+  "devDependencies": {
+    "@azure/msal-browser": "5.31.1",
+    "esbuild": "0.28.2"
   }
 }

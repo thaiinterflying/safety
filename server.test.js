@@ -66,7 +66,7 @@ function assertNoSensitiveLogs(logs) {
   assert.doesNotMatch(logs.join('\n'), /fake-secret|fake-token|sensitive-provider-detail|TEST Reporter|VTPP Apron/);
 }
 
-test('valid report uses client credentials and sends sanitized HTML to one server-configured recipient', async t => {
+test('valid report uses client credentials and sends sanitized HTML to the two configured recipients', async t => {
   const app = await start(t);
   const result = await app.post();
   assert.equal(result.status, 202);
@@ -84,7 +84,10 @@ test('valid report uses client credentials and sends sanitized HTML to one serve
   assert.equal(send.init.headers.Authorization, `Bearer ${token}`);
   const { message, saveToSentItems } = JSON.parse(send.init.body);
   assert.equal(saveToSentItems, true);
-  assert.deepEqual(message.toRecipients, [{ emailAddress: { address: 'SafetyCompliance@tif.ac.th' } }]);
+  assert.deepEqual(message.toRecipients, [
+    { emailAddress: { address: 'aaksarapak.han@tif.ac.th' } },
+    { emailAddress: { address: 'suvicha.boo@tif.ac.th' } },
+  ]);
   assert.equal(message.subject, `[TIF SAFETY REPORTING] ${sample.ref}`);
   for (const key of ['from', 'sender', 'ccRecipients', 'bccRecipients']) assert.ok(!Object.hasOwn(message, key));
   assert.equal(message.body.contentType, 'HTML');
@@ -232,16 +235,16 @@ test('only explicit public assets are served and frontend has no credential or l
   const page = await fetch(app.url);
   assert.match(page.headers.get('content-security-policy'), /script-src 'self'/);
   const html = await page.text();
-  assert.match(html, /SafetyCompliance@tif\.ac\.th/);
+  assert.match(html, /aaksarapak\.han@tif\.ac\.th, suvicha\.boo@tif\.ac\.th/);
   assert.match(html, /src="report-form\.js"/);
   assert.doesNotMatch(html, /id="btnSubmit" disabled/);
   const script = await (await fetch(`${app.url}/report-form.js`)).text();
   assert.doesNotMatch(html + script, /fake-secret|fake-token|M365_CLIENT_SECRET|safety\.report@tif\.ac\.th|formsubmit|mailto:|GOOGLE_SCRIPT_URL|onclick=/i);
-  assert.match(script, /fetch\('\/api\/reports'/);
+  assert.match(script, /fetch\(pages \? pages\.endpoint : '\/api\/reports'/);
   for (const asset of ['styles.css', 'img/LOGO_TIF.png']) assert.equal((await fetch(`${app.url}/${asset}`)).status, 200);
 });
 
-test('Vercel entry is a request handler that serves a preview without enabling email', async t => {
+test('importing the request handler serves a preview without enabling email', async t => {
   assert.equal(typeof vercelHandler, 'function');
   const server = http.createServer(vercelHandler);
   await new Promise((resolve, reject) => { server.once('error', reject); server.listen(0, '127.0.0.1', resolve); });

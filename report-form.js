@@ -72,6 +72,11 @@ async function sendToSM() {
     note('กรุณาเปิดแบบฟอร์มผ่านเว็บไซต์ HTTPS ขององค์กร หรือผ่าน localhost สำหรับทดสอบ', 'error');
     return;
   }
+  const pages = globalThis.tifPagesReports;
+  if (location.hostname === 'thaiinterflying.github.io' && !pages) {
+    note('ระบบส่งรายงานยังไม่ได้เชื่อมกับเว็บไซต์นี้ กรุณาติดต่อ IT โดยไม่ปิดแบบฟอร์ม', 'error');
+    return;
+  }
   // Keep the same key when a response is lost, so a retry does not send another email.
   submissionKey ??= crypto.randomUUID();
   const label = F('submitLabel');
@@ -81,15 +86,18 @@ async function sendToSM() {
   label.textContent = 'กำลังส่งรายงาน…';
   note('กำลังส่งรายงาน กรุณารอสักครู่…', 'info');
   try {
-    const response = await fetch('/api/reports', {
+    const headers = { 'Content-Type': 'application/json', Accept: 'application/json', 'Idempotency-Key': submissionKey };
+    if (pages) headers.Authorization = `Bearer ${await pages.token()}`;
+    const response = await fetch(pages ? pages.endpoint : '/api/reports', {
       method: 'POST', redirect: 'error', signal: AbortSignal.timeout(35_000),
-      headers: { 'Content-Type': 'application/json', Accept: 'application/json', 'Idempotency-Key': submissionKey },
+      credentials: pages ? 'omit' : 'same-origin', headers,
       body: JSON.stringify({
         ref: REF, datetime: F('dt').value, location: F('loc').value, reporter: F('rep').value,
         position: F('pos').value, contact: F('contact').value, details: F('det').value,
         initial_action: F('act').value, signature: F('sig').value, signature_date: F('sdate').value,
       }),
     });
+    if (response.status === 401) pages?.reauthenticate();
     const data = await response.json().catch(() => null);
     if (response.status === 202 && data?.status === 'accepted' && data.ref === REF) {
       button.dataset.state = 'sent';
@@ -99,8 +107,12 @@ async function sendToSM() {
       note(typeof data?.message === 'string' ? `${data.message} (${REF})` :
         `ระบบไม่สามารถยืนยันผลการส่งรายงานได้ (${REF}) กรุณาติดต่อ IT หากยังพบปัญหา`, 'error');
     }
-  } catch {
-    note(`การเชื่อมต่อขัดข้อง ยังยืนยันผลการส่งไม่ได้ (${REF}) หากต้องตรวจสอบอีกครั้ง ให้กดส่งจากหน้านี้โดยไม่เปิดฟอร์มใหม่`, 'error');
+  } catch (error) {
+    if (error?.name === 'PagesSignInError') {
+      note('ลงชื่อเข้าใช้ไม่สำเร็จ กรุณาอนุญาตหน้าต่างเข้าสู่ระบบและใช้บัญชี TIF แล้วกดส่งอีกครั้ง ข้อมูลที่กรอกยังอยู่', 'error');
+    } else {
+      note(`การเชื่อมต่อขัดข้อง ยังยืนยันผลการส่งไม่ได้ (${REF}) หากต้องตรวจสอบอีกครั้ง ให้กดส่งจากหน้านี้โดยไม่เปิดฟอร์มใหม่`, 'error');
+    }
   } finally {
     button.removeAttribute('aria-busy');
     if (button.dataset.state !== 'sent') {

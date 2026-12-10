@@ -1,5 +1,7 @@
 'use strict';
 
+const REPORT_RECIPIENTS = Object.freeze(['aaksarapak.han@tif.ac.th', 'suvicha.boo@tif.ac.th']);
+
 class ReportError extends Error {
   constructor(status, code, message, options = {}) {
     super(message);
@@ -132,7 +134,7 @@ function createGraphMailer(config, fetchImpl = fetch, now = Date.now) {
           message: {
             subject: `[TIF SAFETY REPORTING] ${report.ref}`,
             body: { contentType: 'HTML', content: reportEmail(report, submittedAt) },
-            toRecipients: [{ emailAddress: { address: config.recipient } }],
+            toRecipients: REPORT_RECIPIENTS.map(address => ({ emailAddress: { address } })),
           },
           saveToSentItems: true,
         }),
@@ -163,4 +165,4 @@ function uncertainSubmission() {
   return new ReportError(409, 'SUBMISSION_UNCERTAIN', 'ยังยืนยันสถานะการส่งไม่ได้ กรุณาติดต่อทีม Safety & Compliance พร้อมเลขรายงานก่อนส่งซ้ำ', { uncertain: true });
 }
 
-module.exports = { ReportError, createGraphMailer, escapeHtml, uncertainSubmission, validateReport };
+module.exports = { REPORT_RECIPIENTS, ReportError, createGraphMailer, escapeHtml, uncertainSubmission, validateReport };
