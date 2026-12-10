@@ -31,11 +31,6 @@ jobs:
       - run: npm ci
       - run: npm test
       - run: npm run build:pages
-        env:
-          REPORTS_API_ORIGIN: ${{ vars.REPORTS_API_ORIGIN }}
-          M365_TENANT_ID: ${{ vars.M365_TENANT_ID }}
-          PAGES_AUTH_CLIENT_ID: ${{ vars.PAGES_AUTH_CLIENT_ID }}
-          PAGES_AUTH_API_ID: ${{ vars.PAGES_AUTH_API_ID }}
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:

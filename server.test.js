@@ -229,7 +229,7 @@ test('rate limit blocks repeated requests and provides Retry-After', async t => 
 test('only explicit public assets are served and frontend has no credential or legacy sending code', async t => {
   const app = await start(t);
   for (const file of ['.env', '.env.example', 'server.js', 'reports.js', 'server.test.js', 'package.json', '.git/HEAD',
-    'Google_Apps_Script_Code.js', '.data/submissions.sqlite', '%2eenv', 'img%2f..%2fserver.js']) {
+    'Google_Apps_Script_Code.js', 'formsubmit.js', 'pages/formsubmit.js', '.data/submissions.sqlite', '%2eenv', 'img%2f..%2fserver.js']) {
     assert.equal((await fetch(`${app.url}/${file}`)).status, 404, file);
   }
   const page = await fetch(app.url);
@@ -239,8 +239,8 @@ test('only explicit public assets are served and frontend has no credential or l
   assert.match(html, /src="report-form\.js"/);
   assert.doesNotMatch(html, /id="btnSubmit" disabled/);
   const script = await (await fetch(`${app.url}/report-form.js`)).text();
-  assert.doesNotMatch(html + script, /fake-secret|fake-token|M365_CLIENT_SECRET|safety\.report@tif\.ac\.th|formsubmit|mailto:|GOOGLE_SCRIPT_URL|onclick=/i);
-  assert.match(script, /fetch\(pages \? pages\.endpoint : '\/api\/reports'/);
+  assert.doesNotMatch(html + script, /fake-secret|fake-token|M365_CLIENT_SECRET|safety\.report@tif\.ac\.th|formsubmit\.co|src="formsubmit\.js"|mailto:|GOOGLE_SCRIPT_URL|onclick=/i);
+  assert.match(script, /fetch\('\/api\/reports'/);
   for (const asset of ['styles.css', 'img/LOGO_TIF.png']) assert.equal((await fetch(`${app.url}/${asset}`)).status, 200);
 });
 

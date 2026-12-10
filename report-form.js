@@ -68,17 +68,15 @@ ${F('act').value || '—'}
 async function sendToSM() {
   const button = F('btnSubmit');
   if (button.disabled || !validate()) return;
-  if (location.protocol === 'file:' || !globalThis.crypto?.randomUUID) {
+  const pages = globalThis.tifPagesReports;
+  if (!pages && (location.protocol === 'file:' || !globalThis.crypto?.randomUUID)) {
     note('กรุณาเปิดแบบฟอร์มผ่านเว็บไซต์ HTTPS ขององค์กร หรือผ่าน localhost สำหรับทดสอบ', 'error');
     return;
   }
-  const pages = globalThis.tifPagesReports;
   if (location.hostname === 'thaiinterflying.github.io' && !pages) {
     note('ระบบส่งรายงานยังไม่ได้เชื่อมกับเว็บไซต์นี้ กรุณาติดต่อ IT โดยไม่ปิดแบบฟอร์ม', 'error');
     return;
   }
-  // Keep the same key when a response is lost, so a retry does not send another email.
-  submissionKey ??= crypto.randomUUID();
   const label = F('submitLabel');
   const originalLabel = label.textContent;
   button.disabled = true;
@@ -86,33 +84,44 @@ async function sendToSM() {
   label.textContent = 'กำลังส่งรายงาน…';
   note('กำลังส่งรายงาน กรุณารอสักครู่…', 'info');
   try {
-    const headers = { 'Content-Type': 'application/json', Accept: 'application/json', 'Idempotency-Key': submissionKey };
-    if (pages) headers.Authorization = `Bearer ${await pages.token()}`;
-    const response = await fetch(pages ? pages.endpoint : '/api/reports', {
-      method: 'POST', redirect: 'error', signal: AbortSignal.timeout(35_000),
-      credentials: pages ? 'omit' : 'same-origin', headers,
-      body: JSON.stringify({
-        ref: REF, datetime: F('dt').value, location: F('loc').value, reporter: F('rep').value,
-        position: F('pos').value, contact: F('contact').value, details: F('det').value,
-        initial_action: F('act').value, signature: F('sig').value, signature_date: F('sdate').value,
-      }),
-    });
-    if (response.status === 401) pages?.reauthenticate();
-    const data = await response.json().catch(() => null);
-    if (response.status === 202 && data?.status === 'accepted' && data.ref === REF) {
-      button.dataset.state = 'sent';
-      label.textContent = 'ระบบรับคำขอแล้ว';
-      note(`ระบบรับคำขอส่งรายงานแล้ว (${REF}) แต่ยังไม่ได้ยืนยันว่าอีเมลถึงกล่องปลายทาง`, 'success');
+    const report = {
+      ref: REF, datetime: F('dt').value, location: F('loc').value, reporter: F('rep').value,
+      position: F('pos').value, contact: F('contact').value, details: F('det').value,
+      initial_action: F('act').value, signature: F('sig').value, signature_date: F('sdate').value,
+    };
+    if (pages) {
+      const result = await pages.submit(report);
+      if (result === 'activation') {
+        note('ยังส่งรายงานไม่ได้ ผู้รับหลักต้องกด Activate Form ในอีเมลจาก FormSubmit ก่อน แล้วจึงกดส่งอีกครั้ง', 'error');
+        return;
+      }
+      if (result === 'rejected') {
+        note(`FormSubmit ไม่รับรายงาน (${REF}) ข้อมูลที่กรอกยังอยู่ กรุณาติดต่อ IT หากลองแล้วไม่สำเร็จ`, 'error');
+        return;
+      }
+      if (result !== 'accepted') throw new Error('Unconfirmed FormSubmit response');
     } else {
-      note(typeof data?.message === 'string' ? `${data.message} (${REF})` :
-        `ระบบไม่สามารถยืนยันผลการส่งรายงานได้ (${REF}) กรุณาติดต่อ IT หากยังพบปัญหา`, 'error');
+      // The local API can deduplicate retries; FormSubmit does not use this key.
+      submissionKey ??= crypto.randomUUID();
+      const response = await fetch('/api/reports', {
+        method: 'POST', redirect: 'error', signal: AbortSignal.timeout(35_000),
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json', 'Idempotency-Key': submissionKey },
+        body: JSON.stringify(report),
+      });
+      const data = await response.json().catch(() => null);
+      if (response.status !== 202 || data?.status !== 'accepted' || data.ref !== REF) {
+        note(typeof data?.message === 'string' ? `${data.message} (${REF})` :
+          `ระบบไม่สามารถยืนยันผลการส่งรายงานได้ (${REF}) กรุณาติดต่อ IT หากยังพบปัญหา`, 'error');
+        return;
+      }
     }
-  } catch (error) {
-    if (error?.name === 'PagesSignInError') {
-      note('ลงชื่อเข้าใช้ไม่สำเร็จ กรุณาอนุญาตหน้าต่างเข้าสู่ระบบและใช้บัญชี TIF แล้วกดส่งอีกครั้ง ข้อมูลที่กรอกยังอยู่', 'error');
-    } else {
-      note(`การเชื่อมต่อขัดข้อง ยังยืนยันผลการส่งไม่ได้ (${REF}) หากต้องตรวจสอบอีกครั้ง ให้กดส่งจากหน้านี้โดยไม่เปิดฟอร์มใหม่`, 'error');
-    }
+    button.dataset.state = 'sent';
+    label.textContent = 'ระบบรับคำขอแล้ว';
+    note(`ระบบรับคำขอส่งรายงานแล้ว (${REF}) แต่ยังไม่ได้ยืนยันว่าอีเมลถึงกล่องปลายทาง`, 'success');
+  } catch {
+    const advice = pages ? 'กรุณาตรวจสอบกับผู้รับก่อนกดส่งซ้ำ' : 'หากต้องตรวจสอบอีกครั้ง ให้กดส่งจากหน้านี้โดยไม่เปิดฟอร์มใหม่';
+    note(`ยังยืนยันผลการส่งไม่ได้ (${REF}) ${advice}`, 'error');
   } finally {
     button.removeAttribute('aria-busy');
     if (button.dataset.state !== 'sent') {

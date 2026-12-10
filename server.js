@@ -6,7 +6,7 @@ const { readFile } = require('node:fs/promises');
 const path = require('node:path');
 const { createHash, timingSafeEqual } = require('node:crypto');
 const { REPORT_RECIPIENTS, ReportError, createGraphMailer, escapeHtml, uncertainSubmission, validateReport } = require('./reports');
-const { createPagesAuthorizer, pagesOrigin } = require('./pages-auth');
+
 
 const page = () => readFile(path.join(__dirname, 'index.html'), 'utf8');
 const publicFiles = new Map([
@@ -36,30 +36,20 @@ function loadConfig(env = process.env) {
     clientId: env.M365_CLIENT_ID?.trim(),
     clientSecret: env.M365_CLIENT_SECRET,
     sender: (env.M365_SENDER || 'safety.report@tif.ac.th').trim(),
-    pages: env.REPORTS_PAGES_ENABLED === 'true' ? {
-      clientId: env.PAGES_AUTH_CLIENT_ID?.trim().toLowerCase(),
-      apiId: env.PAGES_AUTH_API_ID?.trim().toLowerCase(),
-    } : null,
+
     origin: env.REPORTS_ORIGIN,
     proxySecret: env.REPORTS_PROXY_SECRET,
     dataDir: env.REPORTS_DATA_DIR || path.join(__dirname, '.data'),
   };
   if (!Number.isInteger(config.port) || config.port < 1 || config.port > 65535) throw new ConfigError('PORT must be 1–65535.');
   if (!email.test(config.sender)) throw new ConfigError('M365_SENDER must be one email address.');
-  if (config.pages && !config.production) throw new ConfigError('GitHub Pages reporting requires NODE_ENV=production.');
+
   config.mailConfigured = guid.test(config.tenantId ?? '') && guid.test(config.clientId ?? '') && Boolean(config.clientSecret?.trim());
   if (config.production) {
     let origin;
     try { origin = new URL(config.origin); } catch { /* Report the configuration name, not its value. */ }
     if (origin?.protocol !== 'https:' || origin.origin !== config.origin) throw new ConfigError('Production requires an HTTPS REPORTS_ORIGIN without a path or trailing slash.');
-    if (config.pages) {
-      const { clientId, apiId } = config.pages;
-      if (!guid.test(clientId ?? '') || !guid.test(apiId ?? '') || clientId === apiId ||
-          [clientId, apiId].includes(config.clientId?.toLowerCase())) {
-        throw new ConfigError('GitHub Pages requires separate PAGES_AUTH_CLIENT_ID, PAGES_AUTH_API_ID and M365_CLIENT_ID registrations.');
-      }
-      if (origin.origin === pagesOrigin) throw new ConfigError('REPORTS_ORIGIN must be the HTTPS backend URL, not the GitHub Pages origin.');
-    } else if (!config.proxySecret || config.proxySecret.length < 32) {
+    if (!config.proxySecret || config.proxySecret.length < 32) {
       throw new ConfigError('Production requires a separate REPORTS_PROXY_SECRET (at least 32 characters).');
     }
     if (!env.REPORTS_DATA_DIR || !path.isAbsolute(config.dataDir)) throw new ConfigError('Production requires a persistent absolute REPORTS_DATA_DIR.');
@@ -137,7 +127,7 @@ function readJson(req) {
   });
 }
 
-function createReportServer({ config = loadConfig(), fetchImpl, pagesKeys, now = Date.now, dbPath, logger = console } = {}) {
+function createReportServer({ config = loadConfig(), fetchImpl, now = Date.now, dbPath, logger = console } = {}) {
   const { DatabaseSync } = require('node:sqlite');
   if (!dbPath) {
     fs.mkdirSync(config.dataDir, { recursive: true, mode: 0o700 });
@@ -160,10 +150,9 @@ function createReportServer({ config = loadConfig(), fetchImpl, pagesKeys, now =
   const prune = db.prepare('DELETE FROM submissions WHERE updated_at < ?');
   const limit = createRateLimiter(now);
   const sendReport = createGraphMailer(config, fetchImpl, now);
-  const identifyReporter = config.pages ? createPagesAuthorizer(config, pagesKeys) : req => authorize(req, config);
 
   async function receiveReport(req, res) {
-    const reporterId = await identifyReporter(req);
+    const reporterId = authorize(req, config);
     limit(reporterId);
     if (!config.mailConfigured) throw new ReportError(503, 'M365_NOT_CONFIGURED', 'ระบบส่งอีเมลยังไม่ได้ตั้งค่า กรุณาติดต่อ IT');
     const key = req.headers['idempotency-key'];
@@ -197,7 +186,7 @@ function createReportServer({ config = loadConfig(), fetchImpl, pagesKeys, now =
     return json(res, 202, { status: 'accepted', ref: report.ref });
   }
 
-  const handle = createRequestHandler({ receiveReport, pages: Boolean(config.pages), logger });
+  const handle = createRequestHandler({ receiveReport, logger });
   const server = http.createServer({ headersTimeout: 10_000, requestTimeout: 20_000 }, handle);
   server.on('close', () => db.close());
   return server;
@@ -208,7 +197,7 @@ function json(res, status, data, headers) {
   res.end(JSON.stringify(data));
 }
 
-function createRequestHandler({ receiveReport, pages = false, logger = console } = {}) {
+function createRequestHandler({ receiveReport, logger = console } = {}) {
   return async function handleRequest(req, res) {
     res.setHeader('Cache-Control', 'no-store');
     res.setHeader('X-Content-Type-Options', 'nosniff');
@@ -217,19 +206,7 @@ function createRequestHandler({ receiveReport, pages = false, logger = console }
     const route = req.url.split('?')[0];
     try {
       if (route === '/api/reports') {
-        if (pages) {
-          const allowedOrigin = req.headers.origin === pagesOrigin;
-          res.setHeader('Vary', 'Origin');
-          if (allowedOrigin) res.setHeader('Access-Control-Allow-Origin', pagesOrigin);
-          if (req.method === 'OPTIONS') {
-            if (!allowedOrigin || req.headers['access-control-request-method'] !== 'POST') {
-              return json(res, 403, { code: 'ORIGIN_DENIED', message: 'ไม่อนุญาตคำขอนี้' });
-            }
-            res.writeHead(204, { 'Access-Control-Allow-Methods': 'POST',
-              'Access-Control-Allow-Headers': 'Authorization, Content-Type, Idempotency-Key', 'Access-Control-Max-Age': '600' });
-            return res.end();
-          }
-        }
+
         if (req.method !== 'POST') {
           return json(res, 405, { code: 'METHOD_NOT_ALLOWED', message: 'ใช้ POST สำหรับส่งรายงาน' }, { Allow: 'POST' });
         }
