@@ -14,11 +14,12 @@ const sample = {
   signature: 'TEST signature', signature_date: '2026-12-02',
 };
 
-async function loadAdapter(fetch) {
+async function loadAdapter(fetch, globals = {}) {
   const recipient = {};
   const window = {};
   const script = await fs.readFile(join(__dirname, 'pages', 'formsubmit.js'), 'utf8');
-  runInNewContext(script, { fetch, AbortSignal, window, document: { getElementById: () => recipient } });
+  runInNewContext(script, { fetch, AbortSignal, AbortController, setTimeout, clearTimeout,
+    window, document: { getElementById: () => recipient }, ...globals });
   return { ...window.tifPagesReports, recipient };
 }
 
@@ -57,6 +58,34 @@ test('FormSubmit sends the complete report to the fixed To and CC without creden
   assert.equal(body._bcc, undefined);
   assert.equal(body._subject, `[TIF SAFETY REPORTING] ${sample.ref}`);
   assert.deepEqual(Object.values(body).slice(4), Object.values(sample));
+});
+
+test('FormSubmit can send from a browser without AbortSignal.timeout', async () => {
+  const adapter = await loadAdapter(async (_url, { signal }) => {
+    assert.equal(signal.aborted, false);
+    return Response.json({ success: true });
+  }, { AbortSignal: {} });
+  assert.equal(await adapter.submit(sample), 'accepted');
+});
+
+test('FormSubmit timeout aborts the request without retrying it', async () => {
+  const timer = {};
+  let expire;
+  let cleared = false;
+  let calls = 0;
+  const adapter = await loadAdapter(async (_url, { signal }) => {
+    calls++;
+    return new Promise((_resolve, reject) => {
+      signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+      expire();
+    });
+  }, {
+    setTimeout(callback, delay) { assert.equal(delay, 35_000); expire = callback; return timer; },
+    clearTimeout(id) { assert.equal(id, timer); cleared = true; },
+  });
+  await assert.rejects(adapter.submit(sample), { name: 'AbortError' });
+  assert.equal(calls, 1);
+  assert.equal(cleared, true);
 });
 
 test('FormSubmit activation, rejection and ambiguous responses are not delivery successes', async () => {
